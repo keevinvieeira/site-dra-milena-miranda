@@ -136,7 +136,10 @@ async function handleLead(request, env, url) {
     origem: "site_mmiranda",
     event_id: eventId
   };
-  if (env.CRM_LEAD_TEST === "1") lead.teste = true;
+  // Lead de teste: toda versão de preview (fora do domínio oficial) marca teste:true sozinha, sem mexer em produção.
+  // CRM_LEAD_TEST="1" continua valendo; o valor é limpo de BOM/CR/espaços que o shell pode acrescentar.
+  const flagTeste = String(env.CRM_LEAD_TEST || "").replace(/^﻿/, "").trim() === "1";
+  if (flagTeste || ambienteDe(url) === "teste") lead.teste = true;
   const headers = {
     "Content-Type": "application/json",
     "Authorization": "Bearer " + env.CRM_LEADS_TOKEN,
