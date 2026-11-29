@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const header = document.querySelector('.header');
     
     const handleScroll = () => {
+        if (!header) return;
         if (window.scrollY > 50) {
             header.classList.add('scrolled');
         } else {
@@ -303,6 +304,20 @@ document.addEventListener('DOMContentLoaded', () => {
         '/consulta-odontologica-jardim-das-americas-curitiba-contato': ['Consulta avaliativa', 'agendar uma consulta avaliativa']
     };
     const DEFAULT_SUBJECT = ['Consulta avaliativa', 'agendar uma consulta avaliativa'];
+    // Escolha do que tratar, nas páginas sem assunto próprio (início, agendar, contato, links).
+    // Lista conferida com os serviços do CRM da clínica; a mensagem pronta leva o assunto por extenso, sem código.
+    const TREATMENTS = [
+        ['Avaliação geral', 'agendar uma consulta avaliativa'],
+        ['Limpeza e prevenção', 'agendar uma consulta para limpeza e prevenção'],
+        ['Clareamento dental', 'agendar uma consulta para clareamento dental'],
+        ['Restauração', 'agendar uma consulta para restauração'],
+        ['Dor de dente ou canal', 'agendar uma consulta para dor de dente ou tratamento de canal'],
+        ['Extração ou siso', 'agendar uma consulta para extração ou siso'],
+        ['Coroa dentária', 'agendar uma consulta para coroa dentária'],
+        ['Tratamento de gengiva', 'agendar uma consulta para tratamento de gengiva'],
+        ['Placa odontológica', 'agendar uma consulta para placa odontológica'],
+        ['Harmonização facial', 'agendar uma consulta para harmonização facial']
+    ];
 
     // Origem de entrada (primeiro referer externo da sessão), sem cookies.
     try {
@@ -355,8 +370,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         btn.disabled = true;
         btn.textContent = 'Enviando...';
-        const assunto = leadModal.dataset.assunto || DEFAULT_SUBJECT[0];
-        const frase = leadModal.dataset.frase || DEFAULT_SUBJECT[1];
+        let assunto = leadModal.dataset.assunto || DEFAULT_SUBJECT[0];
+        let frase = leadModal.dataset.frase || DEFAULT_SUBJECT[1];
+        const pick = leadModal.querySelector('#lead-trat');
+        if (leadModal.dataset.escolha === '1' && pick && TREATMENTS[Number(pick.value)]) {
+            const t = TREATMENTS[Number(pick.value)];
+            assunto = Number(pick.value) === 0 ? DEFAULT_SUBJECT[0] : t[0];
+            frase = t[1];
+        }
         let referer = null;
         try { referer = sessionStorage.getItem('siteReferer'); } catch (x) {}
         const payload = {
@@ -424,6 +445,11 @@ document.addEventListener('DOMContentLoaded', () => {
             '<input class="lead-input" id="lead-nome" name="nome" type="text" autocomplete="name" maxlength="80" required>' +
             '<label class="lead-label" for="lead-tel">WhatsApp com DDD</label>' +
             '<input class="lead-input" id="lead-tel" name="telefone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(41) 99999-9999" maxlength="20" required>' +
+            '<div class="lead-trat-wrap" id="lead-trat-wrap" hidden>' +
+            '<label class="lead-label" for="lead-trat">O que você quer tratar?</label>' +
+            '<select class="lead-input lead-select" id="lead-trat" name="tratamento">' +
+            TREATMENTS.map((t, i) => '<option value="' + i + '">' + t[0] + '</option>').join('') +
+            '</select></div>' +
             '<div class="lead-hp" aria-hidden="true"><label>Não preencher<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>' +
             '<p class="lead-error" id="lead-error" role="alert" hidden></p>' +
             '<button type="submit" class="btn btn-primary lead-submit" id="lead-submit">Continuar no WhatsApp</button>' +
@@ -449,6 +475,10 @@ document.addEventListener('DOMContentLoaded', () => {
             : (SUBJECTS[path] || DEFAULT_SUBJECT);
         leadModal.dataset.assunto = preset[0];
         leadModal.dataset.frase = preset[1];
+        // Assunto genérico: o paciente escolhe o que quer tratar e a mensagem pronta diz isso.
+        const generic = preset[0] === DEFAULT_SUBJECT[0];
+        leadModal.dataset.escolha = generic ? '1' : '0';
+        leadModal.querySelector('#lead-trat-wrap').hidden = !generic;
         leadLastFocus = document.activeElement;
         leadModal.querySelector('#lead-error').hidden = true;
         const btn = leadModal.querySelector('#lead-submit');

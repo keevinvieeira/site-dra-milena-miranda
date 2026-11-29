@@ -158,12 +158,96 @@ async function handleLead(request, env, url) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Contagem agregada (D1, binding CONTAGEM): só totais por dia, ambiente, tipo, página, botão e UTM.
+// Sem cookie, sem IP, sem user-agent gravado, sem dado pessoal. Leitura: Shared/sites/CONTAGEM_SITE_MILENA.md.
+// ---------------------------------------------------------------------------
+const BOT_RE = /bot|crawl|spider|slurp|facebookexternalhit|meta-externalagent|preview|headless|lighthouse|pingdom|uptime|monitor|curl|wget|python|node-fetch|undici|go-http|okhttp|axios|java\//i;
+const MAPS_URL = "https://maps.app.goo.gl/SE3EmkezbzYmLsiM8";
+// Página de links da bio: sem UTM na URL, a visita vale como Instagram/bio.
+const LINKS_DEFAULT_UTM = { utm_source: "instagram", utm_medium: "bio", utm_campaign: "links" };
+const LINKS_BOTOES = {
+  agendar: (s, m) => `/agendar-consulta-odontologica-whatsapp-curitiba?utm_source=${s}&utm_medium=${m}&utm_campaign=agendar`,
+  site: (s, m) => `/?utm_source=${s}&utm_medium=${m}&utm_campaign=perfil`,
+  localizacao: () => MAPS_URL
+};
+
+const utmVal = (v) => {
+  if (!v) return "";
+  const t = String(v).toLowerCase().trim().slice(0, 60);
+  return /^[a-z0-9_.\-]+$/.test(t) ? t : "outro";
+};
+const readUtm = (url, defaults) => {
+  const q = url.searchParams;
+  const has = q.get("utm_source") || q.get("utm_medium") || q.get("utm_campaign");
+  if (!has && defaults) return { ...defaults };
+  return { utm_source: utmVal(q.get("utm_source")), utm_medium: utmVal(q.get("utm_medium")), utm_campaign: utmVal(q.get("utm_campaign")) };
+};
+const diaBR = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10); // America/Sao_Paulo (UTC-3)
+const ambienteDe = (url) => (url.hostname === "mmiranda.odo.br" || url.hostname === "www.mmiranda.odo.br" ? "producao" : "teste");
+const isHumanNav = (request) => {
+  if (request.method !== "GET") return false;
+  const ua = request.headers.get("User-Agent") || "";
+  if (!ua || BOT_RE.test(ua)) return false;
+  const purpose = (request.headers.get("Sec-Purpose") || request.headers.get("Purpose") || "").toLowerCase();
+  return !purpose.includes("prefetch") && !purpose.includes("prerender");
+};
+
+async function contar(env, url, tipo, pagina, botao, utm) {
+  if (!env.CONTAGEM) return;
+  try {
+    await env.CONTAGEM.prepare(
+      "INSERT INTO contagem (dia, ambiente, tipo, pagina, botao, utm_source, utm_medium, utm_campaign, total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) " +
+      "ON CONFLICT (dia, ambiente, tipo, pagina, botao, utm_source, utm_medium, utm_campaign) DO UPDATE SET total = total + 1"
+    ).bind(diaBR(), ambienteDe(url), tipo, pagina.slice(0, 120), botao, utm.utm_source, utm.utm_medium, utm.utm_campaign).run();
+  } catch (e) {
+    console.log("contagem_erro", e && e.message);
+  }
+}
+
+const NOINDEX = { "X-Robots-Tag": "noindex, nofollow" };
+
+function handleLinkClick(request, env, ctx, url, botao) {
+  const destino = LINKS_BOTOES[botao];
+  if (!destino) return new Response(null, { status: 302, headers: { Location: `${url.origin}/links`, "Cache-Control": "no-store", ...NOINDEX } });
+  const utm = readUtm(url, LINKS_DEFAULT_UTM);
+  if (isHumanNav(request)) ctx.waitUntil(contar(env, url, "clique_link", "/links", botao, utm));
+  const s = encodeURIComponent(utm.utm_source || "instagram");
+  const m = encodeURIComponent(utm.utm_medium || "bio");
+  const alvo = destino(s, m);
+  const location = alvo.startsWith("http") ? alvo : `${url.origin}${alvo}`;
+  return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin", ...NOINDEX } });
+}
+
+async function serveLinksPage(request, env, ctx, url) {
+  const res = await env.ASSETS.fetch(request);
+  const utm = readUtm(url, LINKS_DEFAULT_UTM);
+  if ((res.status === 200 || res.status === 304) && isHumanNav(request)) ctx.waitUntil(contar(env, url, "visita", "/links", "", utm));
+  const q = `?utm_source=${encodeURIComponent(utm.utm_source)}&utm_medium=${encodeURIComponent(utm.utm_medium)}&utm_campaign=${encodeURIComponent(utm.utm_campaign)}`;
+  const out = new HTMLRewriter()
+    .on("a[data-botao]", {
+      element(el) {
+        const b = el.getAttribute("data-botao");
+        if (LINKS_BOTOES[b]) el.setAttribute("href", `/links/${b}${q}`);
+      }
+    })
+    .transform(res);
+  const headers = new Headers(out.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  return new Response(out.body, { status: out.status, headers });
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const rawPath = url.pathname;
 
     if (rawPath === "/api/lead") return handleLead(request, env, url);
+    if (rawPath === "/links") return serveLinksPage(request, env, ctx, url);
+    if (rawPath.startsWith("/links/") && rawPath.length > 7) {
+      return handleLinkClick(request, env, ctx, url, rawPath.slice(7).replace(/\/+$/, "").toLowerCase());
+    }
     const normalizedPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
     const target =
       REDIRECTS[rawPath] ||
@@ -190,6 +274,13 @@ export default {
       });
     }
 
-    return env.ASSETS.fetch(request);
+    const res = await env.ASSETS.fetch(request);
+    // Visita por página e UTM: só páginas HTML servidas com 200, sem robôs nem pré-carregamento.
+    const isHtml = (res.headers.get("Content-Type") || "").includes("text/html") ||
+      (res.status === 304 && (request.headers.get("Accept") || "").includes("text/html"));
+    if ((res.status === 200 || res.status === 304) && isHtml && isHumanNav(request)) {
+      ctx.waitUntil(contar(env, url, "visita", normalizedPath || "/", "", readUtm(url, null)));
+    }
+    return res;
   }
 };

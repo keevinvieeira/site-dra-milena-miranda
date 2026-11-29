@@ -1535,3 +1535,7 @@ body.lead-open { overflow: hidden; }
     .lead-modal { align-items: center; }
     .lead-card { width: 460px; border-top: 0; border: 1px solid var(--border-color); padding: 2.2rem 2.2rem 1.8rem; }
 }
+
+/* Escolha do tratamento no formulario de WhatsApp */
+.lead-select { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23B59870' stroke-width='1.6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 1rem center; padding-right: 2.5rem; cursor: pointer; }
+

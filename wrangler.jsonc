@@ -6,6 +6,13 @@
   "observability": {
     "enabled": true
   },
+  "d1_databases": [
+    {
+      "binding": "CONTAGEM",
+      "database_name": "site-dra-milena-contagem",
+      "database_id": "f6f51170-baad-4ef6-9dea-eed2dfe1343a"
+    }
+  ],
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
